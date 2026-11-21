@@ -118,7 +118,7 @@ class FinalSyndromeMatcher:
         return x
 
 
-def qubit_correction(model, x, batch_size=8192):
+def qubit_correction(model, x, batch_size=2048):
     """Model-ready input (numpy or torch, uint8) -> (shots, num_qubits)
     uint8 mask from the per-qubit head (logit > 0)."""
     import torch
@@ -134,7 +134,7 @@ def qubit_correction(model, x, batch_size=8192):
 
 
 def hybrid_predictions(model, mod, features, final_bits, code, distance=3,
-                       matcher=None, q_logits=None, batch_size=8192):
+                       matcher=None, q_logits=None, batch_size=2048):
     """Logical-flip predictions of both hybrids.
 
     features    (shots, 2C, H, W) uint8 syndrome tensor (not augmented)
