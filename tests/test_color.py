@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from baseline.mwpm import build_matching, mwpm_ler_from_hardware
-from baseline.mwpm_color import RestrictionDecoder
+from baseline.mwpm_color import MinWeightDecoder, RestrictionDecoder
 from circuits.color.colorcode import (
     ANCILLA_MODES, ColorCodeHardware, check_values, color_def)
 from dataset_generation import color_stim as cs
@@ -168,6 +168,61 @@ def test_restriction_decoder(d):
         assert dec.consistent.all()
     else:
         assert 0 < dec.consistent.sum() < len(k)     # heuristic at d = 5
+
+
+def _brute_force_table(H):
+    """(2^F, n) minimum-weight correction of every syndrome; ties go to
+    the smallest integer value sum_q c_q << q."""
+    n, f = H.shape[1], H.shape[0]
+    idx = np.arange(1 << n, dtype=np.int64)
+    pats = (idx[:, None] >> np.arange(n)) & 1
+    weights = (1 << np.arange(f)).astype(np.int64)
+    syn = ((pats @ H.T.astype(np.int64)) & 1) @ weights
+    order = np.lexsort((idx, pats.sum(axis=1)))
+    uniq, first = np.unique(syn[order], return_index=True)
+    assert uniq.size == (1 << f)                 # every syndrome reachable
+    table = np.zeros((1 << f, n), dtype=np.uint8)
+    table[uniq] = pats[order[first]]
+    return table
+
+
+@pytest.mark.parametrize("d", [3, 5])
+def test_min_weight_decoder(d):
+    S = color_def(d)
+    dec = MinWeightDecoder(d)
+    assert dec.num_qubits == S.NUM_DATA and dec.H.shape == (
+        S.N_FACES, S.NUM_DATA)
+    assert dec.table.shape == (2 ** S.N_FACES, S.NUM_DATA)
+    assert dec.table.dtype == np.uint8
+    assert dec.consistent.all()                 # every syndrome is covered
+    # no error -> no correction
+    assert not dec.table[0].any()
+    # every single data error is corrected exactly
+    single = np.eye(S.NUM_DATA, dtype=np.uint8)
+    assert np.array_equal(dec.decode_batch(dec.syndrome(single)), single)
+    # the correction of an arbitrary syndrome reproduces that syndrome
+    bits = np.random.default_rng(4).integers(
+        0, 2, (500, S.NUM_DATA), dtype=np.uint8)
+    syn = dec.syndrome(bits)
+    assert np.array_equal(dec.syndrome(dec.decode_batch(syn)), syn)
+    if d == 3:
+        assert np.array_equal(dec.table, _brute_force_table(dec.H))
+    else:
+        # the minimum-weight table is no heavier than the restriction
+        # decoder where the latter is consistent, and it covers the
+        # syndromes the restriction decoder cannot (169 of 512 there, so
+        # at least one extra row here). On the consistent rows the two
+        # weights tie, so no row is strictly lighter.
+        ref = RestrictionDecoder(d)
+        assert (dec.table.sum(axis=1)[ref.consistent]
+                <= ref.table.sum(axis=1)[ref.consistent]).all()
+        assert (dec.consistent & ~ref.consistent).any()
+
+
+@pytest.mark.parametrize("d", [3, 5])
+def test_build_matching_uses_the_min_weight_color_decoder(d):
+    decoder = build_matching(3, "X", 0.005, NOISE, "color", d)
+    assert isinstance(decoder, MinWeightDecoder)
 
 
 @pytest.mark.parametrize("d", [3, 5])

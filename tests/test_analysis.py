@@ -64,7 +64,8 @@ def results(tmp_path):
     # other way round
     write_hw_report(res / "hardware", "ibm_same", "surface", 3,
                     {m: v + 0.1 for m, v in SIM.items()},
-                    extra=[("NVIDIA(Accurate)", 0.22)])
+                    extra=[("NVIDIA(Accurate)", 0.22),
+                           ("NVIDIA(Fast)", 0.15)])
     write_hw_report(res / "hardware", "aer_ibm_rev", "surface", 3,
                     {m: 1.0 - v for m, v in SIM.items()})
     return res
@@ -80,6 +81,8 @@ def test_parse_hw_decoder():
     assert gr.parse_hw_decoder("MWPM") == ("MWPM", "", "")
     assert gr.parse_hw_decoder("NVIDIA(Accurate)") == (
         "NVIDIA(Accurate)", "", "")
+    assert gr.parse_hw_decoder("NVIDIA(Fast)") == (
+        "NVIDIA(Fast)", "", "")
     named = f"CNN_heavyhex_d3_c3_p0.05_{TAG}_myrun.pt"
     assert gr.parse_hw_decoder(f"CNN ({named})") == ("CNN", NOISE, "0.05")
     # a 4-parameter tag that is not a registered profile, and a QPU
@@ -114,6 +117,15 @@ def test_gather(results):
                for r in hw)
     assert all(r["code"] == "surface" and r["distance"] == "3" for r in out)
     assert all(r["source_file"].endswith(".csv") for r in out)
+    # both NVIDIA pre-decoder checkpoints are gathered as their own rows,
+    # with no training condition attached
+    nvidia = {r["decoder"]: r for r in hw
+              if r["decoder"].startswith("NVIDIA")}
+    assert set(nvidia) == {"NVIDIA(Accurate)", "NVIDIA(Fast)"}
+    assert all(r["noise_profile"] == "" and r["p"] == ""
+               for r in nvidia.values())
+    assert float(nvidia["NVIDIA(Accurate)"]["ler"]) == pytest.approx(0.22)
+    assert float(nvidia["NVIDIA(Fast)"]["ler"]) == pytest.approx(0.15)
 
 
 def test_spearman(results):
@@ -163,3 +175,12 @@ def test_plots(results):
     assert cnn_sim[0]["n_rows"] == "2"
     assert {r["source"] for r in vals} == {"simulation", "QPU-cal (Aer)",
                                            "hardware"}
+    nv = list(csv.DictReader(open(results / "figures"
+                                  / "nvidia_surface.csv")))
+    assert {r["decoder"] for r in nv} == {
+        "MWPM", "NVIDIA(Accurate)", "NVIDIA(Fast)"}
+    assert {r["code"] for r in nv} == {"surface"}
+    fast = [r for r in nv if r["decoder"] == "NVIDIA(Fast)"]
+    assert len(fast) == 1 and fast[0]["source"] == "hardware"
+    assert float(fast[0]["mean_ler"]) == pytest.approx(0.15)
+    assert fast[0]["n_rows"] == "1"
