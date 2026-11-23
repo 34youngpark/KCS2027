@@ -13,8 +13,9 @@ import pytest
 import torch
 
 from model import (
-    MODEL_NAMES, code_spec, get_model_class, get_model_module, model_prefix,
-    model_from_prefix)
+    MODEL_NAMES, MODEL_REGISTRY, code_spec, get_model_class, get_model_module,
+    model_prefix, model_from_prefix)
+from model.appnp import APPNPDecoder, APPNPKCSDecoder
 from model.common import dual_head_loss
 
 BATCH = 8
@@ -167,3 +168,82 @@ def test_dual_head_loss_known_values():
     _, l_log2, l_q2 = dual_head_loss(ql, ll, yq, yl, 0.5, pw)
     assert abs(l_log2.item() - ln2) < 1e-6
     assert abs(l_q2.item() - ln2 * (1 + 3 + 1) / 3) < 1e-6
+
+
+# --- APPNP / appnp_kcs structure -------------------------------------------
+
+def test_appnp_kcs_registered_after_appnp():
+    """The KCS linear-readout variant is its own registry entry, placed
+    directly after the default 'appnp', and both prefixes resolve back
+    (train.py and hardware/run_hw.py derive file names from the prefix)."""
+    names = list(MODEL_REGISTRY)
+    assert "appnp" in names and "appnp_kcs" in names
+    assert names.index("appnp_kcs") == names.index("appnp") + 1
+    assert MODEL_REGISTRY["appnp"] == ("model.appnp", "APPNPDecoder")
+    assert MODEL_REGISTRY["appnp_kcs"] == ("model.appnp", "APPNPKCSDecoder")
+    assert model_prefix("appnp") == "APPNP"
+    assert model_prefix("appnp_kcs") == "APPNPKCS"
+    assert model_from_prefix("APPNP") == "appnp"
+    assert model_from_prefix("APPNPKCS") == "appnp_kcs"
+    assert get_model_class("appnp") is APPNPDecoder
+    assert get_model_class("appnp_kcs") is APPNPKCSDecoder
+
+
+def _surface3_model(cls):
+    """Deterministic CPU float64 surface d=3 decoder (no dropout/batchnorm)."""
+    torch.manual_seed(0)
+    return cls(in_channels=2 * CYCLES,
+               num_qubits=code_spec("surface", 3)["num_qubits"],
+               code="surface", distance=3).double().eval()
+
+
+def _logits_from_bits(model, bits, grid):
+    """Run `model` with node_values replaced so that `bits` (batch, N) are
+    the only per-sample input; returns (batch, num_qubits + 1) float64."""
+    model.graph.node_values = lambda x: bits
+    x = torch.zeros(bits.shape[0], 2 * CYCLES + 1, *grid, dtype=torch.uint8)
+    with torch.no_grad():
+        q, l = model(x)
+    return torch.cat([q.double(), l.double().reshape(-1, 1)], dim=1)
+
+
+def test_appnp_kcs_logits_are_affine_in_detector_bits():
+    """'appnp_kcs' keeps a linear readout, so propagation, readout and heads
+    are all linear and the logits must be the affine map
+    f(0) + sum_i x_i * (f(e_i) - f(0)) of the detector bits. 'appnp' adds a
+    per-node ReLU after propagation, so it must leave that affine family
+    (otherwise it could not represent parities)."""
+    grid = code_spec("surface", 3)["grid"]
+    kcs = _surface3_model(APPNPKCSDecoder)
+    n = kcs.num_nodes
+    gen = torch.Generator().manual_seed(7)
+    bits = (torch.rand(500, n, generator=gen) < 0.5).double()
+    zero = torch.zeros(1, n, dtype=torch.float64)
+    eye = torch.eye(n, dtype=torch.float64)
+
+    def max_deviation(model):
+        f0 = _logits_from_bits(model, zero, grid)
+        fe = _logits_from_bits(model, eye, grid)
+        pred = f0 + bits @ (fe - f0)
+        return (_logits_from_bits(model, bits, grid) - pred).abs().max().item()
+
+    assert max_deviation(kcs) < 1e-9
+    assert max_deviation(_surface3_model(APPNPDecoder)) > 1e-4
+
+
+def test_appnp_readout_validation_and_state_dict_keys():
+    """An unknown readout is rejected. 'appnp' (mlp) is the 'appnp_kcs'
+    structure plus exactly the two lin_out parameters, so a checkpoint of
+    one cannot be loaded silently as the other."""
+    with pytest.raises(ValueError):
+        APPNPDecoder(in_channels=2 * CYCLES,
+                     num_qubits=code_spec("surface", 3)["num_qubits"],
+                     code="surface", distance=3, readout="bogus")
+    kcs = _surface3_model(APPNPKCSDecoder)
+    mlp = _surface3_model(APPNPDecoder)
+    assert kcs.readout == "linear" and mlp.readout == "mlp"
+    assert not hasattr(kcs, "lin_out")
+    kcs_keys = set(kcs.state_dict())
+    mlp_keys = set(mlp.state_dict())
+    assert mlp_keys - kcs_keys == {"lin_out.weight", "lin_out.bias"}
+    assert kcs_keys < mlp_keys
