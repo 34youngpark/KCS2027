@@ -22,8 +22,9 @@ platform_or_sim
   hardware     hardware report of a QPU backend
 decoder
   CNN .. GRAPHMAMBA, MWPM, MWPM+<MODEL>, <MODEL>+MWPM, NVIDIA(Accurate),
-  raw. In a hardware report an ML decoder row is one CHECKPOINT; its
-  noise_profile and p are the conditions that checkpoint was trained on
+  NVIDIA(Fast), raw. In a hardware report an ML decoder row is one
+  CHECKPOINT; its noise_profile and p are the conditions that checkpoint
+  was trained on
   (read from the checkpoint file name). Rows that do not depend on a
   training condition (raw, MWPM, NVIDIA) have noise_profile and p empty.
 distance

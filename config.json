@@ -120,6 +120,7 @@
     "train_args": "--mwpm"
   },
   "nvidia": {
-    "checkpoint_accurate": "Ising-decoding/models/ising_decoder_surface_code_1_accurate_r13_v1.0.86_fp16.safetensors"
+    "checkpoint_accurate": "Ising-decoding/models/ising_decoder_surface_code_1_accurate_r13_v1.0.86_fp16.safetensors",
+    "checkpoint_fast": "Ising-decoding/models/ising_decoder_surface_code_1_fast_r9_v1.0.77_fp16.safetensors"
   }
 }

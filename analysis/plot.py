@@ -4,8 +4,8 @@ Figures from results/gathered.csv
 =================================
   decoders_<code>_<dtag>.png   LER of MWPM and the 8 ML decoders, one bar
                                per data source, for one (code, distance)
-  nvidia_surface.png           MWPM vs NVIDIA(Accurate), per surface
-                               distance and data source
+  nvidia_surface.png           MWPM vs NVIDIA(Accurate) and NVIDIA(Fast),
+                               per surface distance and data source
 Each figure is saved with a CSV of the plotted values next to it (same
 name, .csv) in results/figures/.
 
@@ -47,6 +47,7 @@ SOURCES = [("sim", "simulation", "#2a78d6"),
 ML_DECODERS = [model_prefix(m) for m in MODEL_NAMES]
 DECODERS = ["MWPM"] + ML_DECODERS
 NVIDIA = "NVIDIA(Accurate)"
+NVIDIA_FAST = "NVIDIA(Fast)"
 INK, MUTED, GRID = "#1f1f1e", "#6b6a64", "#e4e3de"
 
 
@@ -151,16 +152,19 @@ def plot_decoders(table, code, distance, outdir):
 
 
 def plot_nvidia(table, outdir):
-    """MWPM vs NVIDIA(Accurate) on the surface code, per (distance,
-    source); None when there is no NVIDIA row."""
+    """MWPM vs the NVIDIA(Accurate) and NVIDIA(Fast) pre-decoders on the
+    surface code, per (distance, source); None when there is no NVIDIA
+    row. A series is drawn only where its rows exist."""
+    nvidia = (NVIDIA, NVIDIA_FAST)
     groups = sorted({(d, s) for (c, d, s, dec) in table
-                     if c == "surface" and dec == NVIDIA})
+                     if c == "surface" and dec in nvidia})
     if not groups:
         return None
     labels = {k: lab for k, lab, _ in SOURCES}
     cats = [f"{distance_tag('surface', d)} {labels.get(s, s)}"
             for d, s in groups]
-    series = [("MWPM", "MWPM", "#2a78d6"), (NVIDIA, NVIDIA, "#eb6834")]
+    series = [("MWPM", "MWPM", "#2a78d6"), (NVIDIA, NVIDIA, "#eb6834"),
+              (NVIDIA_FAST, NVIDIA_FAST, "#1baf7a")]
     values, rows = {}, []
     for cat, (d, s) in zip(cats, groups):
         for key, _, _ in series:

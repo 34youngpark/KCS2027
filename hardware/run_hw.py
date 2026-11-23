@@ -336,18 +336,24 @@ def cmd_analyze(args):
     rows.append(("MWPM", mwpm_ler, std_over_pubs(pred=mwpm_pred),
                  None, None, None, None))
 
-    # NVIDIA pre-decoder + MWPM on the residual (surface only). The
-    # checkpoint path is config.json's nvidia.checkpoint_accurate,
-    # relative to the repo root.
+    # NVIDIA pre-decoder + MWPM on the residual (surface only). Each
+    # checkpoint path in config.json's nvidia section is evaluated as its
+    # own row: checkpoint_accurate -> "NVIDIA(Accurate)" and
+    # checkpoint_fast -> "NVIDIA(Fast)". Paths are relative to the repo
+    # root; a missing file is skipped.
     if code == "surface":
         from dataset_generation import load_config
-        nv_path = load_config().get("nvidia", {}).get("checkpoint_accurate")
-        nv_file = (_ROOT / nv_path) if nv_path else None
-        if nv_file is None or not nv_file.exists():
-            print(f"(NVIDIA pre-decoder checkpoint not found: "
-                  f"{nv_file or 'nvidia.checkpoint_accurate unset'}: "
-                  f"skipping)")
-        else:
+        nv_cfg = load_config().get("nvidia", {})
+        for nv_key, nv_label in (
+                ("checkpoint_accurate", "NVIDIA(Accurate)"),
+                ("checkpoint_fast", "NVIDIA(Fast)")):
+            nv_path = nv_cfg.get(nv_key)
+            nv_file = (_ROOT / nv_path) if nv_path else None
+            if nv_file is None or not nv_file.exists():
+                nv_src = nv_file or f"nvidia.{nv_key} unset"
+                print(f"(NVIDIA pre-decoder checkpoint not found: "
+                      f"{nv_src}: skipping)")
+                continue
             import torch
             from evaluation.metrics import ler
             from decoders.nvidia_predecoder import (
@@ -357,7 +363,7 @@ def cmd_analyze(args):
             nv_pred = nvidia_mwpm_decode(nv_model, check_mat, dat, cycles,
                                          matching, distance)
             nv_ler = ler(nv_pred, y_logical)
-            rows.append(("NVIDIA(Accurate)", nv_ler,
+            rows.append((nv_label, nv_ler,
                          std_over_pubs(pred=nv_pred), None,
                          nv_ler / mwpm_ler if mwpm_ler else None,
                          None, None))
