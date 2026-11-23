@@ -18,7 +18,8 @@ ibm_simulator.py, simulator branch):
   3. transpile onto that target (optimization_level=1), no dynamical
      decoupling
   4. AerSimulator(noise_model=NoiseModel.from_backend(restricted
-     target)), `pubs` runs of `shots` shots
+     target)), one run of `pubs` * `shots` shots, split in order into
+     `pubs` PUBs of `shots` rows each
   5. hardware/runs/aer_<ibm backend>_<timestamp>/ with job.json and
      raw.npz in the common format, so analyze reads it like a QPU run
 
@@ -106,6 +107,23 @@ def counts_rows(result, circuit):
     return syn, dat
 
 
+def sample_pubs(sim, circuit, shots, pubs, seed):
+    """`pubs` PUBs of `shots` shots as one simulator run -> (syn, dat,
+    pub_shots).
+
+    Aer seeds each shot with seed_simulator + shot index, so giving PUB k
+    the seed seed_simulator = seed plus k replays all but k of PUB 0's
+    shots and every PUB ends up with the same raw LER. One run of pubs *
+    shots shots with seed_simulator=seed gives independent shots; the rows
+    are split in order into `pubs` PUBs of `shots` rows each. syn / dat
+    are returned as the full uint8 arrays in result order.
+    """
+    res = sim.run(circuit, shots=shots * pubs, memory=True,
+                  seed_simulator=seed).result()
+    syn, dat = counts_rows(res, circuit)
+    return syn, dat, [shots] * pubs
+
+
 class AerCalibratedProvider(HardwareProvider):
     name = "aer"
 
@@ -188,16 +206,8 @@ class AerCalibratedProvider(HardwareProvider):
             print(f"--dry-run: not simulating (plan: {pubs} run(s) x "
                   f"{shots} shots).")
         else:
-            syns, dats, pub_shots = [], [], []
-            for k in range(pubs):
-                res = sim.run(tqc, shots=shots, memory=True,
-                              seed_simulator=seed + k).result()
-                s, d = counts_rows(res, tqc)
-                syns.append(s)
-                dats.append(d)
-                pub_shots.append(s.shape[0])
-            raw = save_raw(run_dir, np.concatenate(syns),
-                           np.concatenate(dats), cycles, pub_shots)
+            syn, dat, pub_shots = sample_pubs(sim, tqc, shots, pubs, seed)
+            raw = save_raw(run_dir, syn, dat, cycles, pub_shots)
             print(f"saved raw results -> {raw} ({pubs} run(s) x {shots} "
                   f"shots)")
 
