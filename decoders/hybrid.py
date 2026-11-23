@@ -4,10 +4,11 @@ Hybrid decoders: MWPM + ML and ML + MWPM
 ========================================
 baseline/mwpm.py predicts only the observable flip, so the hybrids use a
 per-qubit MWPM, pymatching.Matching(H_z), that turns a Z syndrome into an
-X-correction mask over the data qubits (color code: the restriction
-decoder of baseline/mwpm_color.py, same role). H_z comes from the code
-definition (model.graph.code_adapter: the Z-check supports in final-Z
-detector order). Two Z syndromes of a shot are involved:
+X-correction mask over the data qubits (color code: the exact
+minimum-weight decoder of baseline/mwpm_color.py, same role). H_z comes
+from the code definition (model.graph.code_adapter: the Z-check
+supports in final-Z detector order). Two Z syndromes of a shot are
+involved:
 
     z_last = the Z-check values of the LAST cycle (ancilla measurements;
              the Z plane of the last cycle of the syndrome tensor)
@@ -27,9 +28,9 @@ detector order). Two Z syndromes of a shot are involved:
 
 Matching(H_z) returns a correction that reproduces its input syndrome
 (every syndrome of heavyhex / surface is matchable: each H_z has weight-1
-columns, i.e. a boundary; the color restriction decoder reproduces it
-for every d = 3 syndrome and for part of the d = 5 ones, and r is always
-computed from the correction actually returned). In MWPM+ML the matching therefore removes
+columns, i.e. a boundary; the color minimum-weight decoder reproduces
+every syndrome, and r is always computed from the correction actually
+returned). In MWPM+ML the matching therefore removes
 what the ancillas saw at the last cycle and the model is left with the
 disagreement between the ancillas and the data readout: errors after
 the last cycle and measurement errors of the last cycle. (Decoding s
@@ -73,9 +74,10 @@ class FinalSyndromeMatcher:
         self.logical_z = list(logical_qubit_indices(code, distance))
         if code == "color":
             # a data qubit sits in up to three faces, which a matching
-            # graph cannot hold: the restriction decoder takes its place
-            from baseline.mwpm_color import RestrictionDecoder
-            self.matching = RestrictionDecoder(distance)
+            # graph cannot hold: the exact minimum-weight lookup takes
+            # its place
+            from baseline.mwpm_color import MinWeightDecoder
+            self.matching = MinWeightDecoder(distance)
             assert np.array_equal(self.matching.H, self.H)
         else:
             self.matching = pymatching.Matching(self.H)
