@@ -19,6 +19,7 @@ MODEL_REGISTRY = {
     "gcnii": ("model.gcnii", "GCNIIDecoder"),
     "gat": ("model.gat", "GATDecoder"),
     "appnp": ("model.appnp", "APPNPDecoder"),
+    "appnp_kcs": ("model.appnp", "APPNPKCSDecoder"),
     "gnn": ("model.gnn", "GNNDecoder"),
     "graph_transformer": ("model.graph_transformer",
                           "GraphTransformerDecoder"),

@@ -13,6 +13,8 @@ Changes from the original:
   * message passing uses the shared normalized adjacency
     self.adj = D^-1/2 (A+I) D^-1/2 (the original multiplies by the raw
     0/1 adjacency without self-loops)
+  * "appnp" adds a nonlinear readout (Linear + ReLU per node after the
+    propagation loop); "appnp_kcs" keeps the original linear readout
 
 Input : (B, 2*num_cycles + 1, H, W) uint8 AUGMENTED syndrome tensor
         (prepare_features). self.node_inputs(x) turns it into node
@@ -25,9 +27,22 @@ Output: qubit_logits   (B, num_qubits) - per-qubit X-error head
 Architecture (h: node states (B, N, .), N = self.num_nodes):
   lin1         Linear(IN_FEATS, hidden_dim); z = ReLU(lin1(h))
   propagate    h = z; K times: h = (1 - alpha) * (self.adj @ h) + alpha * z
+  readout      readout="mlp" (appnp, default): h = ReLU(lin_out(h))
+               readout="linear" (appnp_kcs): h passed through unchanged
   flatten      (B, N * hidden_dim)
   head_qubit   Linear(N * hidden_dim, num_qubits)
   head_logical Linear(N * hidden_dim, 1)
+
+Why the default readout is nonlinear: the only per-sample input of a node
+is one detector bit, and any function of a single 0/1 bit is affine in it.
+Propagation and the heads are linear, so with a linear readout the logits
+are an affine function of the detector bits and the model cannot represent
+parities. A ReLU right after the propagation would not help (the
+propagated values are non-negative), so the ReLU goes after a per-node
+Linear on the propagated states.
+
+Registry: "appnp" selects this default (nonlinear readout), "appnp_kcs"
+(APPNPKCSDecoder) keeps the original KCS linear-readout structure.
 
 Pure torch only - no torch_geometric or other graph libraries.
 """
@@ -63,11 +78,17 @@ class APPNPDecoder(GraphDecoderBase):
 
     def __init__(self, in_channels=6, num_qubits=NUM_QUBITS,
                  code="heavyhex", distance=3,
-                 hidden_dim=16, K=10, alpha=0.1):
+                 hidden_dim=16, K=10, alpha=0.1, readout="mlp"):
         super().__init__(in_channels, code, distance)
+        if readout not in ("mlp", "linear"):
+            raise ValueError(f"unknown readout '{readout}' "
+                             f"(available: ['mlp', 'linear'])")
         self.K = K
         self.alpha = alpha
+        self.readout = readout
         self.lin1 = nn.Linear(IN_FEATS, hidden_dim)
+        if readout == "mlp":
+            self.lin_out = nn.Linear(hidden_dim, hidden_dim)
         self.head_qubit = nn.Linear(self.num_nodes * hidden_dim, num_qubits)
         self.head_logical = nn.Linear(self.num_nodes * hidden_dim, 1)
 
@@ -76,8 +97,21 @@ class APPNPDecoder(GraphDecoderBase):
         z = h = F.relu(self.lin1(h))
         for _ in range(self.K):
             h = (1 - self.alpha) * (self.adj @ h) + self.alpha * z
+        if self.readout == "mlp":
+            h = F.relu(self.lin_out(h))                  # nonlinear readout
         out = h.flatten(1)                               # (B, N * hidden)
         return self.head_qubit(out), self.head_logical(out)
+
+
+class APPNPKCSDecoder(APPNPDecoder):
+    """APPNP with the linear readout: the original KCS structure."""
+
+    def __init__(self, in_channels=6, num_qubits=NUM_QUBITS,
+                 code="heavyhex", distance=3,
+                 hidden_dim=16, K=10, alpha=0.1):
+        super().__init__(in_channels=in_channels, num_qubits=num_qubits,
+                         code=code, distance=distance, hidden_dim=hidden_dim,
+                         K=K, alpha=alpha, readout="linear")
 
 
 def compute_loss(qubit_logits, logical_logits, y_qubit, y_logical,
