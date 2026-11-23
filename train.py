@@ -226,6 +226,15 @@ def train_one(args, mod, noise, p, et, device):
     print(f"\n{'=' * 70}\n>>> {args.model}/{args.code}/{dtag} | {noise} | "
           f"p={p} | {et} | cycles={args.cycles}")
 
+    # GPU peak memory of this config (recorded in the summary and carried
+    # across sessions through the resume state). Reset at the start of the
+    # session so the peak covers the whole run, training and hybrid
+    # evaluation; prev_peak holds the value of earlier sessions, if any.
+    is_cuda = str(device).startswith("cuda")
+    if is_cuda:
+        torch.cuda.reset_peak_memory_stats(device)
+    prev_peak = {"alloc": None, "reserved": None}
+
     # flat layout: results/train/CNN_heavyhex_d3_c3_p0.005_dp0.001_....csv
     # ({MODEL}_{code}_<dtag>..., dtag = dataset_generation.distance_tag,
     #  c = number of QEC cycles; the error type is omitted since the grid
@@ -282,6 +291,27 @@ def train_one(args, mod, noise, p, et, device):
               f" | ML+MWPM {out['ml_mwpm_ler']:.4f}")
         return out
 
+    def session_peak_mib():
+        """This session's CUDA peak memory (allocated, reserved) in MiB,
+        or (None, None) when the device is not CUDA."""
+        if not is_cuda:
+            return None, None
+        return (int(torch.cuda.max_memory_allocated(device) // 2**20),
+                int(torch.cuda.max_memory_reserved(device) // 2**20))
+
+    def peak_mib():
+        """GPU peak memory to record: the max of the value carried in the
+        loaded resume state (an earlier session) and this session's peak,
+        in MiB. (None, None) when the device is not CUDA."""
+        alloc, reserved = session_peak_mib()
+        if alloc is None:
+            return None, None
+        if prev_peak["alloc"] is not None:
+            alloc = max(alloc, int(prev_peak["alloc"]))
+        if prev_peak["reserved"] is not None:
+            reserved = max(reserved, int(prev_peak["reserved"]))
+        return alloc, reserved
+
     def summary_row(best, raw_val, total, mwpm_ler):
         row = {"model": args.model, "noise": noise, "p": p, "type": et,
                **best, "raw_ler": raw_val, "total_epochs": total}
@@ -289,14 +319,35 @@ def train_one(args, mod, noise, p, et, device):
             row["mwpm_ler"] = mwpm_ler
         row["ler_mwpm_ratio"] = mwpm_ratio(best["ler"], mwpm_ler)
         row.update(hybrid_lers())
-        write_summary(row)
+        # peak at the time the summary is written, i.e. after the hybrid
+        # evaluation (which runs after the last per-epoch resume save)
+        peak = peak_mib()
+        write_summary(row, peak)
+        save_resume_peak(peak)
         return row
 
-    def write_summary(row):
+    def save_resume_peak(peak):
+        """Carry the summary's peak memory back into the resume state, so
+        the next session starts from it (the per-epoch saves above saw
+        only the training-phase peak, before the hybrid evaluation)."""
+        peak_alloc, peak_reserved = peak
+        if peak_alloc is None or not resume_path.exists():
+            return
+        state = torch.load(resume_path, map_location="cpu",
+                           weights_only=False)
+        if (state.get("gpu_peak_alloc_mib") == peak_alloc
+                and state.get("gpu_peak_reserved_mib") == peak_reserved):
+            return
+        state["gpu_peak_alloc_mib"] = peak_alloc
+        state["gpu_peak_reserved_mib"] = peak_reserved
+        torch.save(state, resume_path)
+
+    def write_summary(row, peak):
         """results/train/summary/<MODEL>_<tag>.csv: one line per decoder
         of this config (the model's head-LER at its best epoch, raw,
         MWPM and the two hybrids when --mwpm) - the input of
-        analysis/gather_results.py."""
+        analysis/gather_results.py. The two trailing GPU peak-memory
+        columns (MiB) are the same on every line of the file."""
         from model.data import npz_path
         try:
             n_shots = int(np.load(npz_path(
@@ -310,18 +361,27 @@ def train_one(args, mod, noise, p, et, device):
         if "mwpm_ml_ler" in row:
             lines.append((f"MWPM+{prefix}", row["mwpm_ml_ler"]))
             lines.append((f"{prefix}+MWPM", row["ml_mwpm_ler"]))
+        # unknown values (not CUDA, nothing recorded) become empty strings
+        peak_alloc, peak_reserved = peak
+        if peak_alloc is None:
+            peak_alloc, peak_reserved = "", ""
+        else:
+            print(f"    GPU peak memory: alloc {peak_alloc} MiB, "
+                  f"reserved {peak_reserved} MiB")
         sdir = result_dir / "summary"
         sdir.mkdir(parents=True, exist_ok=True)
         with open(sdir / f"{prefix}_{tag}.csv", "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["decoder", "ler", "model", "code", "distance",
                         "cycles", "noise_profile", "p", "error_type",
-                        "n_shots", "best_epoch", "total_epochs"])
+                        "n_shots", "best_epoch", "total_epochs",
+                        "gpu_peak_alloc_mib", "gpu_peak_reserved_mib"])
             for decoder, value in lines:
                 w.writerow([decoder, f"{value:.6f}", args.model, args.code,
                             normalize_distance(args.code, args.distance),
                             args.cycles, noise, p, et, n_shots,
-                            row["epoch"], row["total_epochs"]])
+                            row["epoch"], row["total_epochs"],
+                            peak_alloc, peak_reserved])
 
     # ---- early-stopped skip ------------------------------------------
     # A config whose previous session ended in early stopping is done:
@@ -335,6 +395,9 @@ def train_one(args, mod, noise, p, et, device):
         if state.get("stopped", False):
             best = state["best"]
             total = state["total_epochs"]
+            # peak memory of the earlier session(s), for the summary
+            prev_peak["alloc"] = state.get("gpu_peak_alloc_mib")
+            prev_peak["reserved"] = state.get("gpu_peak_reserved_mib")
             print(f"    -> already early-stopped (best ep "
                   f"{best['epoch']}/{total} trained) — skipping training "
                   f"(--continue-stopped to train more, --fresh to restart)")
@@ -386,6 +449,9 @@ def train_one(args, mod, noise, p, et, device):
         optimizer.load_state_dict(state["optimizer_state_dict"])
         start_epoch = state["total_epochs"]
         best = state["best"]
+        # peak memory of the earlier session(s) (max is kept in the saves)
+        prev_peak["alloc"] = state.get("gpu_peak_alloc_mib")
+        prev_peak["reserved"] = state.get("gpu_peak_reserved_mib")
         resumed = True
         print(f"    resume: {start_epoch} epochs done, best LER "
               f"{best['ler']:.4f} @ ep {best['epoch']} — continuing until "
@@ -468,11 +534,17 @@ def train_one(args, mod, noise, p, et, device):
                 patience += 1
             stop_now = patience >= args.patience
             # training state for the next session (resume); stopped=True
-            # makes re-runs skip this config entirely
+            # makes re-runs skip this config entirely. gpu_peak_*_mib is
+            # the max over all sessions of this config so far; the
+            # hybrid-evaluation peak is added after the summary is written
+            # (save_resume_peak in summary_row).
+            peak_alloc, peak_reserved = peak_mib()
             torch.save({"model_state_dict": model.state_dict(),
                         "optimizer_state_dict": optimizer.state_dict(),
                         "total_epochs": epoch, "best": best,
-                        "raw_ler": m["raw_ler"], "stopped": stop_now},
+                        "raw_ler": m["raw_ler"], "stopped": stop_now,
+                        "gpu_peak_alloc_mib": peak_alloc,
+                        "gpu_peak_reserved_mib": peak_reserved},
                        resume_path)
             if stop_now:
                 print("    -> early stopping")
