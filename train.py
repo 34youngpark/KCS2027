@@ -31,7 +31,7 @@ CLI arguments still override the defaults, and sweep run entries
 override both.
 
 Sweep: config.json's "sweep" section ({"defaults": {...}, "runs":
-[{...}]}) is applied automatically when present — unless you pass
+[{...}]}) is applied automatically when present ??unless you pass
 --config (a standalone sweep JSON or another full config file), select
 explicitly with -n/-p/-e/--all/--smoke, or disable with --config none.
 Each run entry may set noise / rates / error_types plus hyperparameter
@@ -112,7 +112,7 @@ def parse_args():
                     help="single config, 3 epochs, tiny batch count")
     ap.add_argument("--fresh", action="store_true",
                     help="ignore <tag>.resume.pt and start training from "
-                         "scratch (default: resume — continue the global "
+                         "scratch (default: resume ??continue the global "
                          "epoch count; configs that already early-stopped "
                          "are skipped)")
     ap.add_argument("--continue-stopped", action="store_true",
@@ -152,15 +152,15 @@ def parse_args():
 def ensure_coupling_json(backend="ibm_yonsei"):
     """Make sure a coupling_<backend>.json exists (fetch it if missing).
 
-    Training itself never touches the coupling map — it only matters for
-    the circuit tests and the hardware steps — so this is best-effort:
+    Training itself never touches the coupling map ??it only matters for
+    the circuit tests and the hardware steps ??so this is best-effort:
     without keys.json or network access it just prints a note and moves on
     (e.g. on offline slurm GPU nodes)."""
     if list(_ROOT.glob("coupling_*.json")):
         return
     keys_path = _ROOT / "keys.json"
     if not keys_path.exists():
-        print("NOTE: no coupling_*.json and no keys.json — skipping coupling "
+        print("NOTE: no coupling_*.json and no keys.json ??skipping coupling "
               "fetch (training doesn't need it; hardware/tests do).")
         return
     try:
@@ -171,7 +171,7 @@ def ensure_coupling_json(backend="ibm_yonsei"):
         fetch(backend, token=keys.get("ibm_API"),
               instance=resolve_instance(keys, backend), outdir=str(_ROOT))
     except Exception as e:
-        print(f"WARNING: coupling fetch failed ({e}) — continuing, "
+        print(f"WARNING: coupling fetch failed ({e}) ??continuing, "
               f"training doesn't need it.")
 
 
@@ -232,7 +232,7 @@ def train_one(args, mod, noise, p, et, device):
     # evaluation; prev_peak holds the value of earlier sessions, if any.
     is_cuda = str(device).startswith("cuda")
     if is_cuda:
-        torch.cuda.reset_peak_memory_stats(device)
+        torch.cuda.init(); torch.cuda.reset_peak_memory_stats(device)
     prev_peak = {"alloc": None, "reserved": None}
 
     # flat layout: results/train/CNN_heavyhex_d3_c3_p0.005_dp0.001_....csv
@@ -399,7 +399,7 @@ def train_one(args, mod, noise, p, et, device):
             prev_peak["alloc"] = state.get("gpu_peak_alloc_mib")
             prev_peak["reserved"] = state.get("gpu_peak_reserved_mib")
             print(f"    -> already early-stopped (best ep "
-                  f"{best['epoch']}/{total} trained) — skipping training "
+                  f"{best['epoch']}/{total} trained) ??skipping training "
                   f"(--continue-stopped to train more, --fresh to restart)")
             return summary_row(best, state.get("raw_ler", float("nan")),
                                total, mwpm_baseline())
@@ -409,7 +409,7 @@ def train_one(args, mod, noise, p, et, device):
     Xva, yqva, ylva = load_split(args.data_dir, args.code, noise, "test",
                                  args.cycles, p, et, device, args.distance)
     # model-specific input prep (the final-Z detector channel computed
-    # from the final bits — see model/graph.py)
+    # from the final bits ??see model/graph.py)
     if hasattr(mod, "prepare_features"):
         Xtr = mod.prepare_features(Xtr, yqtr, args.code, args.distance)
         Xva = mod.prepare_features(Xva, yqva, args.code, args.distance)
@@ -454,7 +454,7 @@ def train_one(args, mod, noise, p, et, device):
         prev_peak["reserved"] = state.get("gpu_peak_reserved_mib")
         resumed = True
         print(f"    resume: {start_epoch} epochs done, best LER "
-              f"{best['ler']:.4f} @ ep {best['epoch']} — continuing until "
+              f"{best['ler']:.4f} @ ep {best['epoch']} ??continuing until "
               f"early stopping triggers"
               + (" again (--continue-stopped)" if state.get("stopped")
                  else ""))
@@ -565,8 +565,8 @@ def train_one(args, mod, noise, p, et, device):
 def expand_config(args):
     """--config JSON -> one args namespace per run entry.
 
-    A sweep run that omits "noise" trains the FULL noise grid — the same
-    expansion make_dataset.py uses for the sweep — so one pipeline pass
+    A sweep run that omits "noise" trains the FULL noise grid ??the same
+    expansion make_dataset.py uses for the sweep ??so one pipeline pass
     generates and trains identical combos. (Explicit -n / run "noise"
     keys still narrow it; without a sweep the plain-CLI default remains
     the first profile unless --all.)
