@@ -324,6 +324,10 @@ def cmd_analyze(args):
     #        best_epoch or None, total_epochs or None)
     rows = [("raw (no decoding)", raw_ler, std_over_pubs(values=y_logical),
              None, None, None, None)]
+    # per-shot predictions keyed by the report's decoder label
+    # (--save-preds); "y_logical", "final_bits", "detectors" and
+    # "pub_shots" are added at save time
+    saved_preds = {}
 
     # MWPM baseline (DEM weights from the reference noise profile)
     from baseline.mwpm import build_matching, mwpm_ler_from_hardware
@@ -335,6 +339,7 @@ def cmd_analyze(args):
                                                  distance=distance)
     rows.append(("MWPM", mwpm_ler, std_over_pubs(pred=mwpm_pred),
                  None, None, None, None))
+    saved_preds["MWPM"] = np.asarray(mwpm_pred, dtype=np.uint8)
 
     # NVIDIA pre-decoder + MWPM on the residual (surface only). Each
     # checkpoint path in config.json's nvidia section is evaluated as its
@@ -454,6 +459,7 @@ def cmd_analyze(args):
                          model_ler,
                          std_over_pubs(pred=pred), parity_ler, ratio,
                          best_ep, total_ep))
+            saved_preds[f"{model_prefix(mname)} ({ckpt_path.name})"] = pred
             # hybrids of this checkpoint with the final-syndrome MWPM
             # (decoders/hybrid.py)
             if hybrid_matcher is None:
@@ -468,6 +474,8 @@ def cmd_analyze(args):
                              std_over_pubs(pred=hyb[key]), None,
                              h_ler / mwpm_ler if mwpm_ler else None,
                              best_ep, total_ep))
+                saved_preds[f"{label} ({ckpt_path.name})"] = np.asarray(
+                    hyb[key], dtype=np.uint8)
 
     def _fmt(v, spec=".4f"):
         return format(v, spec) if v is not None else "N/A"
@@ -508,6 +516,24 @@ def cmd_analyze(args):
                         job_id or "", code,
                         normalize_distance(code, distance)])
     print(f"saved -> {csv_path}")
+    if getattr(args, "save_preds", False):
+        preds_dir = RESULTS_HW_DIR / "preds"
+        preds_dir.mkdir(parents=True, exist_ok=True)
+        preds_path = preds_dir / (csv_path.stem + ".npz")
+        # detectors: the un-augmented syndrome tensor (shots, 2C, H, W),
+        # the same array every decoder above read; final_bits: the
+        # measured final data bits (labels + final-Z channel source)
+        np.savez_compressed(
+            preds_path,
+            y_logical=np.asarray(y_logical, dtype=np.uint8),
+            final_bits=np.asarray(dat, dtype=np.uint8),
+            detectors=np.asarray(tensor_fn(check_mat, cycles),
+                                 dtype=np.uint8),
+            pub_shots=(np.asarray(pub_shots) if pub_shots is not None
+                       else np.array([shots])),
+            decoders=np.array(list(saved_preds), dtype=object),
+            **{f"pred__{i}": v for i, v in enumerate(saved_preds.values())})
+        print(f"saved -> {preds_path}  ({len(saved_preds)} decoders)")
     if args.job_id:
         _remove_pending(args.job_id)
 
@@ -629,6 +655,12 @@ def _analyze_opts(p, cycles=True):
     p.add_argument("--mwpm-profile", default=ALL_NOISE[0],
                    help="noise profile used for the MWPM DEM weights")
     p.add_argument("--mwpm-p", type=float, default=0.005)
+    p.add_argument("--save-preds", action="store_true",
+                   help="also write every decoder's per-shot logical "
+                        "prediction, the detector tensor and the final "
+                        "data bits to results/hardware/preds/<report>.npz "
+                        "(input of analysis/paired_bootstrap.py, "
+                        "detector_stats.py, hybrid_bypass.py)")
 
 
 def main():

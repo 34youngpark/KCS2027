@@ -38,3 +38,6 @@ KICKOFF_PROMPT.md
 agents/
 .claude/
 reports/
+keys.json.save
+logs/
+slurm_logs/
