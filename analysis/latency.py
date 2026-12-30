@@ -72,6 +72,8 @@ def main():
     for m in MODEL_NAMES:
         if m == "appnp_kcs":
             continue
+        if m == "graph_mamba" and dev.type != "cuda":
+            print("skip graph_mamba: its kernels need CUDA"); continue
         tag = f"{code}_{dtag}_c{c}_p{args.p}_{noise_tag(args.noise)}"
         ck = Path(args.ckpt_dir) / f"{model_prefix(m)}_{tag}.pt"
         if not ck.exists():

@@ -122,7 +122,8 @@ def main():
         corr_res = (q_res > 0).astype(np.uint8)
         combined = c1[~zero] ^ corr_res
         hyb = M.logical(combined)
-        add("r!=0", f"recomputed MWPM+{mname}", hyb, np.ones(int((~zero).sum()), bool))
+        rows.append(("r!=0", f"recomputed MWPM+{mname}", int((~zero).sum()),
+                     float((hyb != y[~zero]).mean())))
         stand = (l_real > 0).astype(np.uint8)
         rows.append(("r!=0", f"{mname} stand-alone (logical head)", int((~zero).sum()),
                      float((stand != y[~zero]).mean())))
