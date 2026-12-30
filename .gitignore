@@ -41,3 +41,4 @@ reports/
 keys.json.save
 logs/
 slurm_logs/
+checkpoint_seeds/

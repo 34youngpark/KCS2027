@@ -119,6 +119,12 @@ def parse_args():
                     help="resume training a config even if it already "
                          "early-stopped (patience starts fresh, trains "
                          "until early stopping triggers again)")
+    ap.add_argument("--seed", type=int, default=None,
+                    help="seed torch / numpy at the start of every config "
+                         "(model init and batch order). Unset = unseeded, "
+                         "as in all runs before 2026-12-30. Use with "
+                         "--ckpt-dir / --outdir so seeds do not overwrite "
+                         "each other")
     ap.add_argument("--min-delta", type=float, default=0.0015,
                     help="minimum val-LER improvement that resets the "
                          "early-stopping patience (improvements below "
@@ -222,6 +228,11 @@ def fmt_ratio(ratio):
 
 
 def train_one(args, mod, noise, p, et, device):
+    if getattr(args, "seed", None) is not None:
+        np.random.seed(args.seed)
+        torch.manual_seed(args.seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(args.seed)
     dtag = distance_tag(args.code, args.distance)
     print(f"\n{'=' * 70}\n>>> {args.model}/{args.code}/{dtag} | {noise} | "
           f"p={p} | {et} | cycles={args.cycles}")
